@@ -1,0 +1,10 @@
+#openid-loader {
+  text-align: center;
+  margin: 150px auto;
+}
+.logged-in #loginbox .popup {
+  padding: 150px 0;
+}
+.logged-in #loginbox .popup > #openid-loader {
+  margin: 0;
+}

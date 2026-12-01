@@ -1,0 +1,6 @@
+name = PBB OpenID
+description = PBB OpenID connect functions
+core = 7.x
+package = PBB
+
+dependencies[] = pbb_company

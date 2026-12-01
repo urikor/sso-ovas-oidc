@@ -1,0 +1,314 @@
+<?php
+
+/**
+ * @file
+ * PBB OpenID module.
+ */
+
+define('PBB_OPENID_CONNECT_REDIRECT_PATH', 'openid-connect');
+define('PBB_OPENID_EXT_LEARN_REDIRECT_PATH', 'ext_learning');
+define('PBB_OPENID_THIRD_PARTY_LOGIN_PATH', 'sso-3d-login');
+define('PBB_OPENID_CONNECT_DENIED_PATH', 'openid-denied');
+define('PBB_OPENID_RPC_GET_EVENTS', 'rpc-merge-accounts');
+define('PBB_OPENID_RPC_NOTIFY_ME', 'rpc-notify-me');
+define('PBB_OPENID_SAVE_STATE_TOKEN', 'openid-save-login-state/ajax');
+define('PBB_OPENID_MASTER_ID', 'MASTER');
+
+require_once __DIR__ . '/includes/pbb_openid.admin.inc';
+require_once __DIR__ . '/includes/pbb_openid.functions.inc';
+require_once __DIR__ . '/includes/pbb_openid.rpc.inc';
+require_once __DIR__ . '/includes/pbb_openid.pages.inc';
+
+/**
+ * Implements hook_menu().
+ */
+function pbb_openid_menu() {
+  $items = [];
+  $items['admin/opigno/system/openid-connect'] = [
+    'title' => 'OpenID Connect settings',
+    'description' => 'Manage website OpenID login settings.',
+    'page callback' => 'drupal_get_form',
+    'page arguments' => ['pbb_openid_settings_form'],
+    'access arguments' => ['administer site configuration'],
+  ];
+  $items[PBB_OPENID_CONNECT_REDIRECT_PATH] = [
+    'title' => 'OpenID Connect redirect page',
+    'page callback' => 'pbb_openid_connect_redirect_page',
+    'access callback' => 'pbb_openid_connect_redirect_access',
+    'type' => MENU_CALLBACK,
+  ];
+  $items[PBB_OPENID_THIRD_PARTY_LOGIN_PATH] = [
+    'title' => 'OpenID Login Initiation Endpoint',
+    'page callback' => 'pbb_openid_3d_login_redirect_page',
+    'access callback' => 'pbb_openid_3d_login_access',
+    'type' => MENU_CALLBACK,
+  ];
+  $items[PBB_OPENID_CONNECT_DENIED_PATH] = [
+    'title' => 'Access denied',
+    'page callback' => 'pbb_openid_denied_page',
+    'access callback' => TRUE,
+    'type' => MENU_CALLBACK,
+  ];
+  $items[PBB_OPENID_SAVE_STATE_TOKEN] = [
+    'page callback' => 'pbb_openid_save_login_state_token_ajax',
+    'access callback' => TRUE,
+    'type' => MENU_CALLBACK,
+  ];
+  $items[PBB_OPENID_RPC_GET_EVENTS] = [
+    'title' => 'RPC get events',
+    'page callback' => 'pbb_openid_rpc_merge_accounts',
+    'access callback' => 'pbb_openid_rpc_merge_access',
+    'type' => MENU_CALLBACK,
+  ];
+  $items[PBB_OPENID_RPC_NOTIFY_ME] = [
+    'title' => 'RPC notify me',
+    'page callback' => 'pbb_openid_rpc_notify_me',
+    'access arguments' => ['administer site configuration'],
+    'type' => MENU_CALLBACK,
+  ];
+  $items[PBB_OPENID_EXT_LEARN_REDIRECT_PATH . '/%'] = [
+    'title' => 'External Learning content',
+    'page callback' => 'pbb_openid_ext_learn_redirect_page',
+    'page arguments' => [1],
+    'access callback' => TRUE,
+    'type' => MENU_CALLBACK,
+  ];
+
+  return $items;
+}
+
+/**
+ * Access callback for RPC Account Events Notification Endpoint Endpoint.
+ */
+function pbb_openid_rpc_merge_access() {
+  $headers = getallheaders();
+  watchdog('pbb_openid_rpc', 'Merge accounts route headers:<br />Headers<br /><pre>@headers</pre><br />POST<br /><pre>@post</pre><br />GET<br /><pre>@get</pre>', [
+    '@headers' => var_export($headers, TRUE),
+  ]);
+
+  if (!isset($headers['Authorization'])) {
+    return FALSE;
+  }
+
+  $tokens = pbb_decode_id_token($headers['Authorization']);
+
+  watchdog('pbb_openid_rpc', 'Decoded tokens:<br /><pre>@tokens</pre><br />', ['@tokens' => var_export($tokens, TRUE)]);
+
+  if ($tokens['iss'] != 'https://wgr.de') {
+    return FALSE;
+  }
+  if ($tokens['aud'] != variable_get('pbb_openid_client_id')) {
+    return FALSE;
+  }
+  if (!in_array('account.events_notify', $tokens['scopes'])) {
+    return FALSE;
+  }
+
+  return TRUE;
+}
+
+/**
+ * Implements hook_menu_alter().
+ */
+function pbb_openid_menu_alter(&$items) {
+  $items['homebox']['access callback'] = 'pbb_openid_exam_user_access';
+  $items['dashboard']['access callback'] = 'pbb_openid_exam_user_access';
+  $items['dashboard1']['access callback'] = 'pbb_openid_exam_user_access';
+  $items['dashboard2']['access callback'] = 'pbb_openid_exam_user_access';
+  $items['dashboard3']['access callback'] = 'pbb_openid_exam_user_access';
+  $items['learn-navigation']['access callback'] = 'pbb_openid_exam_user_access';
+  $items['course-glossary']['access callback'] = 'pbb_openid_exam_user_access';
+}
+
+/**
+ * Access callback for exam user.
+ */
+function pbb_openid_exam_user_access() {
+  if (pbb_openid_user_is_exam()) {
+    return FALSE;
+  }
+  else {
+    return user_is_logged_in();
+  }
+}
+
+/**
+ * Implements hook_views_pre_build().
+ */
+function pbb_openid_views_pre_build(&$view) {
+  if (($view->name == 'my_courses' && in_array($view->current_display, ['my_courses_page', 'my_courses_all_page', 'my_courses_all_page'])) ||
+    ($view->name == 'course_search' && $view->current_display == 'my_courses_structure')) {
+
+    if (pbb_openid_user_is_exam()) {
+      drupal_access_denied();
+    }
+  }
+}
+
+/**
+ * Implements hook_user_login().
+ */
+function pbb_openid_user_login(&$edit, $account) {
+  if (!isset($_COOKIE['dt984568036903875'])) {
+    setcookie('dt984568036903875', time(), strtotime('+1 year'), '/');
+  }
+}
+
+/**
+ * Implements hook_user_logout().
+ */
+function pbb_openid_user_logout($account) {
+  if (isset($_SESSION['sso_login_' . $account->uid])) {
+    unset($_SESSION['sso_login_' . $account->uid]);
+  }
+
+  if (pbb_openid_user_is_exam() && strpos($_SERVER["HTTP_HOST"], 'pv.') === FALSE) {
+    $exam_ref = $_SERVER["REQUEST_SCHEME"] . '://pv.' . $_SERVER["HTTP_HOST"];
+
+    if (strpos($_SERVER["HTTP_HOST"], 'test.') !== FALSE) {
+      $exam_ref = $_SERVER["REQUEST_SCHEME"] . '://test-pv.pbbdev.westermann.de';
+    }
+    elseif (strpos($_SERVER["HTTP_HOST"], 'stage.') !== FALSE) {
+      $exam_ref = $_SERVER["REQUEST_SCHEME"] . '://stage-pv.pbbdev.westermann.de';
+    }
+    elseif (strpos($_SERVER["HTTP_HOST"], 'uni.') !== FALSE) {
+      $exam_ref = $_SERVER["REQUEST_SCHEME"] . '://uni-pv.pbbdev.westermann.de';
+    }
+
+    $GLOBALS['destination'] = $exam_ref;
+  }
+
+  if (isset($_SESSION['sso_user_is_exam_' . $account->uid])) {
+    unset($_SESSION['sso_user_is_exam_' . $account->uid]);
+  }
+
+  if (isset($_COOKIE['dt984568036903875'])) {
+    unset($_COOKIE['dt984568036903875']);
+    setcookie('dt984568036903875', '', time() - 3600);
+  }
+}
+
+/**
+ * Implements hook_init().
+ */
+function pbb_openid_init() {
+  if (in_array(current_path(), [PBB_OPENID_CONNECT_REDIRECT_PATH])) {
+    drupal_page_is_cacheable(FALSE);
+  }
+}
+
+/**
+ * Implements hook_preprocess_page().
+ */
+function pbb_openid_preprocess_page(&$variables) {
+  global $theme, $user;
+
+  // Set logout link.
+  if (user_is_logged_in() && isset($_SESSION['sso_login_' . $user->uid])) {
+    // If user sso-logged.
+    $variables['logout_ref'] = pbb_openid_get_auth_server_logout_url();
+  }
+  else {
+    // If user logged standard way.
+    $variables['logout_ref'] = url('user/logout');
+  }
+
+  if (user_is_anonymous()) {
+    if (isset($_COOKIE['dt984568036903875'])) {
+      unset($_COOKIE['dt984568036903875']);
+      setcookie('dt984568036903875', '', time() - 3600);
+    }
+
+    if ($theme == 'westermann_theme') {
+      drupal_add_css(drupal_get_path('theme', 'westermann_theme') . '/css/add-temporary.css');
+    }
+
+    if (current_path() == 'user/logout' && !empty($_SESSION['sso_login_error'])) {
+      header('Location: ' . url(PBB_OPENID_CONNECT_DENIED_PATH, array('absolute' => TRUE)));
+      drupal_exit();
+    }
+
+    if ($theme != 'westermann_website_theme') {
+      $headers = drupal_get_http_header();
+      if (isset($headers['status']) && strpos($headers['status'], '403') !== FALSE) {
+        // Save destination url for redirect after login.
+        $_SESSION['pbb_openid_destination'] = current_path();
+
+        $login_url = pbb_openid_get_auth_server_login_url();
+        drupal_goto($login_url);
+      }
+    }
+
+    if (current_path() == PBB_OPENID_CONNECT_DENIED_PATH) {
+      if (!empty($_SESSION['sso_login_error'])) {
+        $variables['error_message'] = $_SESSION['sso_login_error'];
+      }
+      else {
+        $variables['error_message'] = t('Logging in by OpenID could not be completed.');
+      }
+      unset($_SESSION['sso_login_error']);
+    }
+  }
+}
+
+/**
+ * Implements hook_og_membership_delete().
+ */
+function pbb_openid_og_membership_delete(OgMembership $og_membership) {
+  cache_clear_all("field:$og_membership->entity_type:$og_membership->etid", 'cache_field');
+}
+
+/**
+ * Implements hook_node_presave().
+ */
+function pbb_openid_node_presave($node) {
+  if ($node->type == 'training' && !$node->is_new) {
+    $old_node = node_load($node->nid);
+    $old_courses = [];
+    $courses = field_get_items('node', $old_node, 'field_courses');
+    if ($courses) {
+      foreach ($courses as $course) {
+        $old_courses[] = $course['target_id'];
+      }
+    }
+
+    $new_courses = [];
+    $courses = field_get_items('node', $node, 'field_courses');
+    if ($courses) {
+      foreach ($courses as $course) {
+        $new_courses[] = $course['target_id'];
+      }
+    }
+
+    // If courses of training changed - update training courses membership
+    // (pbb_openid_training_update_memberships()).
+    if (!empty(array_diff($old_courses, $new_courses)) || !empty(array_diff($new_courses, $old_courses))) {
+      $_SESSION['training_update_membership'] = [
+        'node' => $node,
+        'old_courses' => $old_courses,
+        'new_courses' => $new_courses,
+      ];
+    }
+  }
+}
+
+/**
+ * Adds custom submit to training node form.
+ *
+ * Implements hook_form_BASE_FORM_ID_alter().
+ */
+function pbb_openid_form_training_node_form_alter(&$form, &$form_state, $form_id) {
+  $form['actions']['submit']['#submit'][] = 'pbb_openid_training_update_memberships';
+  $form["field_courses"][LANGUAGE_NONE]["#attributes"]["class"][] = 'chosen-disable';
+}
+
+/**
+ * Implements hook_module_implements_alter().
+ */
+function pbb_openid_module_implements_alter(&$implementations, $hook) {
+  if ($hook == 'user_login' && $_GET['q'] == 'openid-connect') {
+    // Remove support of "login_destination" module
+    // as we use all redirections for sso-login from code.
+    unset($implementations['login_destination']);
+  }
+}

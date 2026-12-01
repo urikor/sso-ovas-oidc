@@ -1,0 +1,66 @@
+<?php
+
+/**
+ * @file
+ * Install functions.
+ */
+
+/**
+ * Course of trainings CT feature enable.
+ */
+function pbb_openid_install() {
+  variable_set('pathauto_node_company_pattern', 'company/[node:nid]/[node:title]');
+  variable_set('pbb_openid_add_user', "Dear [user_full_name],\r\nYou allowed to enter [website]\r\n\r\nYour current credentials:\r\nUser: [user]\r\nPassword: [password]\r\n\r\nYou can change your password here: [user_edit_path]");
+}
+
+/**
+ * Implements hook_schema().
+ */
+function pbb_openid_schema() {
+  $schema['pbb_openid_login_user_data'] = [
+    'description' => 'The OpenId login user data.',
+    'fields' => [
+      'id' => [
+        'description' => 'Primary identifier.',
+        'type' => 'serial',
+        'unsigned' => TRUE,
+        'not null' => TRUE,
+      ],
+      'ip' => [
+        'description' => 'User IP.',
+        'type' => 'varchar',
+        'length' => 32,
+        'not null' => TRUE,
+        'default' => '',
+      ],
+      'token' => [
+        'description' => 'State token.',
+        'type' => 'varchar',
+        'length' => 64,
+        'not null' => TRUE,
+        'default' => '',
+      ],
+    ],
+    'primary key' => ['id'],
+    'indexes' => [
+      'ip' => ['ip'],
+    ],
+  ];
+
+  return $schema;
+}
+
+/**
+ * Create OpenId login user data table.
+ */
+function pbb_openid_update_7001() {
+  $schema = module_invoke('pbb_openid', 'schema');
+  if (db_table_exists('pbb_openid_login_user_data') == FALSE) {
+    db_create_table('pbb_openid_login_user_data', $schema['pbb_openid_login_user_data']);
+  }
+}
+
+/**
+ * Restore user 219 on UX instance.
+ */
+function pbb_openid_update_7002() {}
